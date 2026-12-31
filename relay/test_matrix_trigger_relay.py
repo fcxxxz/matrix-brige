@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+import base64
 import importlib.util
 import asyncio
 import json
@@ -143,6 +144,62 @@ class MatrixTriggerRelayAsyncTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
 
         notify.assert_awaited_once_with(context, "778899", "10001")
+
+
+
+
+class NativeHistoryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_group_card(self):
+        msg = {"action":"send_msg","echo":"test","params":{"message_type":"group","group_id":"37","message":[
+            {"type":"text","data":{"text":"【MX Alice|@alice:example.org】合并转发的聊天记录\n甲：你好\n第二行\n乙："}},
+            {"type":"face","data":{"id":"78"}}
+        ]}}
+        self.assertIsNone(relay._matrix_history_request(msg,"10001"))
+        msg["params"]["pylon_history"]=True
+        card=relay._matrix_history_request(msg,"10001")
+        self.assertEqual(card["action"],"send_group_forward_msg")
+        self.assertEqual(card["params"]["group_id"],"37")
+        self.assertNotIn("@alice",json.dumps(card))
+        self.assertEqual(card["echo"],"test")
+        nodes=card["params"]["messages"]
+        self.assertEqual(len(nodes),2)
+        self.assertEqual(nodes[1]["data"]["content"][0]["type"],"face")
+        self.assertEqual(relay._message_text(nodes[0]["data"]["content"]),"你好\n第二行")
+
+    async def test_real_replay(self):
+        path=os.environ.get("QQ_CARD_FIXTURES")
+        if not path:
+            self.skipTest("optional local replay")
+        requests=(Path(path)/"replay5.requests").read_text().splitlines()
+        self.assertEqual(len(requests),5)
+        async def events():
+            for n,req in enumerate(requests):
+                yield json.dumps(dict(json.loads(req),echo=str(n)))
+        socket=AsyncMock()
+        relay.RECENT_PYLON_SENDS.clear()
+        with patch.object(relay,"_notify_astrbot_matrix_trigger",AsyncMock()) as notify:
+            await relay.pump_pylon_to_napcat(events(),socket,"10001")
+            self.assertEqual(socket.send.await_count,5)
+            for n,call in enumerate(socket.send.await_args_list):
+                obj=json.loads(call.args[0])
+                self.assertEqual(obj["echo"],str(n))
+                self.assertEqual(obj["params"]["user_id"],"1234")
+                if n<2:
+                    self.assertEqual(obj["action"],"send_private_forward_msg")
+                    nodes=obj["params"]["messages"]
+                    self.assertEqual([x["type"] for x in nodes],["node"]*3)
+                    self.assertEqual([x["data"]["name"] for x in nodes],["晴"]*3)
+                    for node, face in zip(nodes, ("267", "78", "264")):
+                        item, = node["data"]["content"]
+                        self.assertEqual(item["type"], "image")
+                        raw = base64.b64decode(item["data"]["file"].removeprefix("base64://"), validate=True)
+                        self.assertEqual(raw, (Path(path) / "qq-faces" / f"s{face}.png").read_bytes())
+                else:
+                    self.assertEqual(obj["action"],"send_msg")
+                    self.assertEqual(obj["params"]["message"][-1]["data"]["id"],["267","78","264"][n-2])
+                relay._track_pylon_send_response({"echo":str(n),"data":{"message_id":100+n}})
+                self.assertFalse(relay.should_forward_from_napcat(json.dumps({"post_type":"message_sent","message_type":"private","target_id":"1234","user_id":"10001","message_id":100+n,"message":[{"type":"forward","data":{}}]}),"10001"))
+            notify.assert_not_awaited()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,45 @@
+--- a/main.py
++++ b/main.py
+@@ -310,2 +310,3 @@
+         "identity_verified": payload.get("identity_verified") is True,
++        "record_only": payload.get("record_only") is True,
+     }
+@@ -313,3 +314,3 @@
+         raise ValueError("group_id and message_id are required")
+-    if not normalized["body"].strip():
++    if not normalized["record_only"] and not normalized["body"].strip():
+         raise ValueError("body is required")
+@@ -432,2 +433,5 @@
+         )
++        if payload.get("record_only"):
++            self._qing_mx_trigger_seen[dedup_key] = now
++            return False
+         raw_message = {
+@@ -526,3 +530,5 @@
+         raw = getattr(abm, "raw_message", None)
+-        group_id = str(getattr(raw, "group_id", "") or "") if raw is not None else ""
++        group_id = str(getattr(abm, "group_id", "") or (
++            raw.get("group_id") if isinstance(raw, dict) else getattr(raw, "group_id", "")
++        ) or "").strip()
+         info = self._qing_mx_relay_lookup(group_id, message_id)
+@@ -546,4 +552,4 @@
+     def _qing_mx_relay_info_from_reply(self, abm, reply) -> dict | None:
+-        # 归属表未命中时的兜底：被引用消息在 QQ 侧是机器人自己发的、正文又带【MX 】前缀，
+-        # 那它就是经桥代发的消息（归属表只收录触发推送成功、30 天内的消息）。
++        # Older media messages may have no ownership entry. A visible
++        # prefix is only a routing hint, never a verified Matrix identity.
+         self_id = str(getattr(abm, "self_id", "") or "").strip()
+@@ -552,6 +558,10 @@
+         text = str(getattr(reply, "message_str", "") or "").lstrip()
+-        prefix = "【MX "
+-        if not text.startswith(prefix) or "】" not in text:
++        if not text:
++            text = "".join(str(getattr(part, "text", "") or "") for part in (getattr(reply, "chain", None) or [])).lstrip()
++        if text.startswith("fcxxz："):
++            display = "fcxxz"
++        elif text.startswith("【MX ") and "】" in text:
++            display = text[4:text.index("】")].strip() or "Matrix"
++        else:
+             return None
+-        display = text[len(prefix):text.index("】")].strip() or "Matrix"
+         return {"sender": _qing_mx_sender_id(f"display:{display}", False), "display": display}

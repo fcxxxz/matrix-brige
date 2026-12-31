@@ -40,6 +40,12 @@ QQ ↔ NapCat ↔ onebot-relay:23456 ↔ matrix-pylon:23457 ↔ Synapse ↔ Matr
 python3 deploy/import-faces.py /path/to/emoji-resource/sysface_res
 ```
 
+### AstrBot 引用识别（可选）
+
+使用已有的 `qing_memory` 插件时，可在插件目录中对 `main.py` 应用 [代发消息归属补丁](deploy/astrbot/qing-memory-relay.patch)。先备份文件，使用 `git apply --check /path/to/qing-memory-relay.patch` 核对版本，确认通过后执行 `git apply /path/to/qing-memory-relay.patch` 并重启 AstrBot。已支持 `record_only` 和新前缀的部署无需重复应用。
+
+中继向插件发送 `record_only: true` 时，插件仅保存代发消息的归属，避免将无说明的媒体或合并转发内容作为指令执行。引用代发消息时，插件去掉紧随引用的自动 @，保留用户额外添加的 @。旧消息的显示前缀仅用于识别引用，不授予身份权限。补丁中的 `fcxxz：` 应与自定义前缀一致。
+
 ### 开发和测试
 
 Go 版本见 [go.mod](go.mod)，本地测试需 C 编译器以支持 SQLite。生产构建通过 Dockerfile 安装 libolm。中继使用 Python 3.11。

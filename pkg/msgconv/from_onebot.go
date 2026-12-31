@@ -46,8 +46,8 @@ func (mc *MessageConverter) OnebotToMatrix(
 	segments := msg.Message.([]onebot.ISegment)
 	if len(segments) == 1 {
 		if forward, ok := segments[0].(*onebot.ForwardSegment); ok && forward != nil {
-			if history := historyPart(client, forward); history != nil {
-				cm.Parts = []*bridgev2.ConvertedMessagePart{history}
+			if history := mc.historyParts(ctx, client, forward); len(history) > 0 {
+				cm.Parts = history
 				return cm
 			}
 		}
@@ -249,13 +249,18 @@ func (mc *MessageConverter) convertShareMessage(title, desc, url string) *bridge
 }
 
 func (mc *MessageConverter) reploadAttachment(ctx context.Context, seg onebot.ISegment) (*bridgev2.ConvertedMessagePart, error) {
-	content := &event.MessageEventContent{
-		Info: &event.FileInfo{},
-	}
-
 	fileName, data, err := getClient(ctx).DownloadMedia(seg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to download attachment: %w", err)
+	}
+
+	return mc.uploadAttachment(ctx, seg, fileName, data)
+}
+
+func (mc *MessageConverter) uploadAttachment(ctx context.Context, seg onebot.ISegment, fileName string, data []byte) (*bridgev2.ConvertedMessagePart, error) {
+	var err error
+	content := &event.MessageEventContent{
+		Info: &event.FileInfo{},
 	}
 
 	mime := mimetype.Detect(data)
@@ -266,6 +271,15 @@ func (mc *MessageConverter) reploadAttachment(ctx context.Context, seg onebot.IS
 	// UploadMedia may encrypt data in place. Inspect the header first.
 	content.Info.Width, content.Info.Height = stickerDimensions(seg, fileName, data)
 	content.FileName = fileName
+
+	var preview []byte
+	if _, video := seg.(*onebot.VideoSegment); video {
+		preview, err = videoPreview(ctx, data, content.Info)
+		if err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).Msg("Video preview unavailable")
+			preview = nil
+		}
+	}
 
 	content.URL, content.File, err = getIntent(ctx).UploadMedia(ctx, getPortal(ctx).MXID, data, fileName, mime.String())
 	if err != nil {
@@ -279,6 +293,9 @@ func (mc *MessageConverter) reploadAttachment(ctx context.Context, seg onebot.IS
 		content.MsgType = event.MsgImage
 	case *onebot.VideoSegment:
 		content.MsgType = event.MsgVideo
+		if len(preview) > 0 {
+			attachVideoPreview(ctx, getIntent(ctx), getPortal(ctx).MXID, content.Info, preview)
+		}
 	case *onebot.FileSegment:
 		content.MsgType = event.MsgFile
 	case *onebot.RecordSegment:

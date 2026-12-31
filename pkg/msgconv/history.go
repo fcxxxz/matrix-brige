@@ -1,20 +1,55 @@
 package msgconv
 
 import (
+	"context"
 	"fmt"
 	"github.com/duo/matrix-pylon/pkg/onebot"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
-// Restrict this conversion to a single native forward. Do not follow URLs,
-// recursively expand forwards, or treat quoted mentions as new notifications.
-func historyPart(client *onebot.Client, f *onebot.ForwardSegment) *bridgev2.ConvertedMessagePart {
+// Expand only the top-level record. Quoted mentions never notify users.
+func (mc *MessageConverter) historyParts(ctx context.Context, client *onebot.Client, f *onebot.ForwardSegment) []*bridgev2.ConvertedMessagePart {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	parts := []*bridgev2.ConvertedMessagePart{{Type: event.EventMessage, Content: &event.MessageEventContent{MsgType: event.MsgText, Mentions: &event.Mentions{}}}}
+	budget := mc.MaxFileSize
+	attempts := 0
+	media := func(name, kind string, data map[string]any) string {
+		if ctx.Err() != nil || attempts >= 12 || budget <= 0 || ctx.Value(contextKeyIntent) == nil || getPortal(ctx) == nil {
+			return ""
+		}
+		attempts++
+		part := mc.historyMedia(ctx, client, kind, data, &budget)
+		if part == nil {
+			return ""
+		}
+		label := "图片"
+		if kind == "video" {
+			label = "视频"
+		}
+		marker := fmt.Sprintf("[%s %d]", label, len(parts))
+		part.ID = networkid.PartID(fmt.Sprintf("history-%03d", len(parts)))
+		part.Content.Body = name + "：" + marker
+		part.Content.Mentions = &event.Mentions{}
+		parts = append(parts, part)
+		return marker
+	}
 	// parse_mult_msg may have already expanded the record, including nested forwards.
+	var faces []inlineFace
+	face := func(id string, start, end int) {
+		if len(faces) < 80 {
+			if u := mc.faceURL(ctx, id); u != "" {
+				faces = append(faces, inlineFace{start, end, u})
+			}
+		}
+	}
 	nodes, _ := f.Data["content"].([]any)
-	body := historyText(nodes)
+	body := renderHistory(nodes, media, face)
 	if body == "" {
 		id, ok := f.Data["id"].(string)
 		if !ok || client == nil {
@@ -24,22 +59,27 @@ func historyPart(client *onebot.Client, f *onebot.ForwardSegment) *bridgev2.Conv
 		if err != nil {
 			return nil
 		}
-		body = historyText(fetched)
+		body = renderHistory(fetched, media, face)
 		if body == "" {
 			return nil
 		}
 	}
-	return &bridgev2.ConvertedMessagePart{
-		Type:    event.EventMessage,
-		Content: &event.MessageEventContent{MsgType: event.MsgText, Body: "合并转发的聊天记录\n" + body, Mentions: &event.Mentions{}},
+	const title = "合并转发的聊天记录\n"
+	parts[0].Content.Body = title + body
+	if len(faces) > 0 {
+		parts[0].Content.Format = event.FormatHTML
+		parts[0].Content.FormattedBody = event.TextToHTML(title) + renderFaces(body, faces)
 	}
+	return parts
 }
 
 // Use a conservative budget for the encrypted Matrix event, allowing for
 // JSON escaping, reply metadata and base64 expansion.
 const maxHistoryBytes = 7200
 
-func historyText(nodes []any) string {
+func historyText(nodes []any) string { return renderHistory(nodes, nil, nil) }
+
+func renderHistory(nodes []any, media func(string, string, map[string]any) string, face func(string, int, int)) string {
 	var out strings.Builder
 	for i, entry := range nodes {
 		if i >= 100 || out.Len() >= maxHistoryBytes {
@@ -58,9 +98,14 @@ func historyText(nodes []any) string {
 				break
 			}
 		}
-		body := nodeText(msg["message"])
+		var render func(string, map[string]any) string
+		if media != nil {
+			render = func(kind string, data map[string]any) string { return media(name, kind, data) }
+		}
+		var spans []inlineFace
+		body := renderNode(msg["message"], render, maxHistoryBytes-out.Len()-len(name)-4, &spans)
 		if body == "" {
-			body = nodeText(msg["content"])
+			body = renderNode(msg["content"], render, maxHistoryBytes-out.Len()-len(name)-4, &spans)
 		}
 		if body == "" {
 			continue
@@ -69,6 +114,14 @@ func historyText(nodes []any) string {
 			out.WriteByte('\n')
 		}
 		line := name + "：" + body
+		if face != nil {
+			offset := out.Len() + len(name+"：")
+			for _, span := range spans {
+				if offset+span.end <= maxHistoryBytes {
+					face(span.url, offset+span.start, offset+span.end)
+				}
+			}
+		}
 		if len(line) > maxHistoryBytes-out.Len() {
 			out.WriteString(head(line, maxHistoryBytes-out.Len()))
 			out.WriteString("…（记录过长，已截断）")
@@ -89,7 +142,8 @@ func head(s string, n int) string {
 	return s[:n]
 }
 
-func nodeText(value any) string {
+func nodeText(value any) string { return renderNode(value, nil, maxHistoryBytes, nil) }
+func renderNode(value any, media func(string, map[string]any) string, remaining int, spans *[]inlineFace) string {
 	if s, ok := value.(string); ok {
 		if strings.Contains(s, "[CQ:") {
 			return "[含媒体的消息]"
@@ -106,6 +160,12 @@ func nodeText(value any) string {
 		seg, _ := part.(map[string]any)
 		data, _ := seg["data"].(map[string]any)
 		kind, _ := seg["type"].(string)
+		if media != nil && (kind == "video" || kind == "image" || kind == "mface") && b.Len()+12 <= remaining {
+			if marker := media(kind, data); marker != "" {
+				b.WriteString(marker)
+				continue
+			}
+		}
 		switch kind {
 		case "text":
 			s, _ := data["text"].(string)
@@ -115,7 +175,11 @@ func nodeText(value any) string {
 		case "face":
 			id := fmt.Sprint(data["id"])
 			if name := onebotFaceName(id, data); name != "" {
+				start := b.Len()
 				b.WriteString(qqFaceText(id, name))
+				if spans != nil {
+					*spans = append(*spans, inlineFace{start, b.Len(), id})
+				}
 			} else {
 				b.WriteString("[表情]")
 			}
@@ -135,5 +199,14 @@ func nodeText(value any) string {
 			b.WriteString("[其他消息]")
 		}
 	}
-	return strings.TrimSpace(b.String())
+	raw := b.String()
+	trimmed := strings.TrimSpace(raw)
+	if spans != nil && len(*spans) > 0 {
+		shift := strings.Index(raw, trimmed)
+		for i := range *spans {
+			(*spans)[i].start -= shift
+			(*spans)[i].end -= shift
+		}
+	}
+	return trimmed
 }

@@ -33,6 +33,9 @@ func (mc *MessageConverter) ToOnebot(
 
 	switch content.MsgType {
 	case event.MsgText, event.MsgNotice, event.MsgEmote:
+		if forwarded := mc.forwardedText(ctx, evt, content); len(forwarded) > 0 {
+			return forwarded, nil
+		}
 		segments = append(segments, mc.constructTextMessage(ctx, content)...)
 	case event.MessageType(event.EventSticker.Type), event.MsgImage, event.MsgVideo, event.MsgAudio, event.MsgFile:
 		data, err := mc.Bridge.Bot.DownloadMedia(ctx, content.URL, content.File)

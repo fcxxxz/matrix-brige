@@ -175,3 +175,30 @@ func (c *Client) DownloadMedia(seg ISegment) (string, []byte, error) {
 
 	return "", nil, fmt.Errorf("failed to download media: %+v", seg)
 }
+
+// The relay owns sender attribution, echo suppression and per-user forwarding
+// preferences. It converts this marked request only after checking them.
+func (c *Client) SendMatrixHistory(peer string, group bool, parts []ISegment) (*SendMessageResponse, error) {
+	req := MatrixHistoryRequest(peer, group, parts)
+	resp, err := c.request(req)
+	if err != nil {
+		return nil, err
+	}
+	var sent SendMessageResponse
+	if err = mapstructure.WeakDecode(resp, &sent); err != nil {
+		return nil, err
+	}
+	if sent.MessageID == "" || sent.MessageID == "0" {
+		return nil, fmt.Errorf("missing QQ forward message id")
+	}
+	return &sent, nil
+}
+
+func MatrixHistoryRequest(peer string, group bool, parts []ISegment) *Request {
+	req := NewPrivateMsgRequest(peer, parts)
+	if group {
+		req = NewGroupMsgRequest(peer, parts)
+	}
+	req.Params["pylon_history"] = true
+	return req
+}

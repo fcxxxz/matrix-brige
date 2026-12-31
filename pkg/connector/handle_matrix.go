@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"fmt"
+	"github.com/duo/matrix-pylon/pkg/msgconv"
 	"time"
 
 	"github.com/duo/matrix-pylon/pkg/ids"
@@ -33,12 +34,15 @@ func (pc *PylonClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Ma
 
 	peerType, peerID := ids.ParsePortalID(msg.Portal.ID)
 
+	history := msg.ReplyTo == nil && msgconv.IsForwardedHistory(msg.Event, msg.Content)
 	var resp *onebot.SendMessageResponse
 
-	switch peerType {
-	case ids.PeerTypeUser:
+	switch {
+	case history && (peerType == ids.PeerTypeUser || peerType == ids.PeerTypeGroup):
+		resp, err = pc.client.SendMatrixHistory(peerID, peerType == ids.PeerTypeGroup, segments)
+	case peerType == ids.PeerTypeUser:
 		resp, err = pc.client.SendPrivateMessage(peerID, segments)
-	case ids.PeerTypeGroup:
+	case peerType == ids.PeerTypeGroup:
 		resp, err = pc.client.SendGroupMessage(peerID, segments)
 	default:
 		return nil, fmt.Errorf("unsupported chat type %s", peerType)

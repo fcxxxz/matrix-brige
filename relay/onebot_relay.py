@@ -733,6 +733,63 @@ async def pump(src, dst, tag, should_forward=lambda _msg: True, before_send=None
         return PumpResult.ERROR
 
 
+def _matrix_history_request(data, self_id):
+    """Rebuild native QQ nodes from a Sable forward of a bridge transcript."""
+    params = data.get("params") or {}
+    if data.get("action") != "send_msg" or params.get("pylon_history") is not True:
+        return None
+    segments = params.get("message")
+    if not self_id or not isinstance(segments, list) or not segments:
+        return None
+    if any(s.get("type") not in {"text", "face", "image"} for s in segments):
+        return None
+    if segments[0].get("type") != "text":
+        return None
+    sender = _mx_sender_from_text(segments[0]["data"]["text"])
+    title = "合并转发的聊天记录\n"
+    if not sender["body"].startswith(title):
+        return None
+    # Split the text runs only. A native face belongs to its position on
+    # the current line, including when it is the entire message.
+    rows = [[]]
+    for index, seg in enumerate(segments):
+        if seg["type"] in {"face", "image"}:
+            rows[-1].append(seg)
+            continue
+        text = sender["body"][len(title):] if index == 0 else seg["data"]["text"]
+        for n, line in enumerate(text.split("\n")):
+            if n:
+                rows.append([])
+            if line:
+                rows[-1].append({"type": "text", "data": {"text": line}})
+    nodes = []
+    for row in rows:
+        name, sep, text = ("", "", "")
+        if row and row[0]["type"] == "text":
+            name, sep, text = row[0]["data"]["text"].partition("：")
+        if not sep or not name.strip() or len(name.encode()) > 128:
+            if not nodes:
+                return None
+            nodes[-1]["data"]["content"].append({"type": "text", "data": {"text": "\n"}})
+            nodes[-1]["data"]["content"].extend(row)
+            continue
+        content = row[1:]
+        if text:
+            content.insert(0, {"type": "text", "data": {"text": text}})
+        if not content or len(nodes) >= 100:
+            return None
+        nodes.append({"type": "node", "data": {
+            "uin": str(self_id), "name": name.strip(), "content": content,
+        }})
+    kind = params.get("message_type")
+    if not nodes or kind not in {"private", "group"}:
+        return None
+    target = "group_id" if kind == "group" else "user_id"
+    return {**data, "action": f"send_{kind}_forward_msg",
+            "params": {target: params[target], "messages": nodes,
+                       "source": sender["display"] + " 转发的聊天记录"}}
+
+
 async def pump_pylon_to_napcat(pylon_ws, napcat_ws, self_id):
     try:
         async for msg in pylon_ws:
@@ -765,6 +822,13 @@ async def pump_pylon_to_napcat(pylon_ws, napcat_ws, self_id):
                 )
                 continue
 
+            card = _matrix_history_request(data, self_id)
+            if card:
+                # Track the original echo, but never run quoted commands via AstrBot.
+                history_owner = {**context, "body": ""} if context else None
+                track_pylon_send(msg, matrix_context=history_owner, self_id=self_id)
+                await napcat_ws.send(json.dumps(card, ensure_ascii=False, separators=(",", ":")))
+                continue
             outgoing = format_pylon_send_for_napcat(msg)
             track_pylon_send(outgoing, matrix_context=context, self_id=self_id)
             await napcat_ws.send(outgoing)
