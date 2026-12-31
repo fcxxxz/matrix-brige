@@ -122,3 +122,24 @@ func TestStickerFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestNativePhotoCaption(t *testing.T) {
+	var jpg bytes.Buffer
+	if err := jpeg.Encode(&jpg, image.NewRGBA(image.Rect(0, 0, 410, 598)), nil); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(jpg.Bytes()) }))
+	defer server.Close()
+	seg := onebot.NewImage("photo.jpg", "photo.jpg")
+	seg.Data["emoji_id"] = ""
+	seg.Data["url"] = server.URL + "/photo.jpg"
+	mc := NewMessageConverter(nil)
+	u := &stickerUpload{}
+	portal := &bridgev2.Portal{Portal: &database.Portal{MXID: "!test:example.org"}}
+	msg := &onebot.Message{Message: []onebot.ISegment{onebot.NewReply("42"), onebot.NewText("[Image] caption"), seg}}
+	got := mc.OnebotToMatrix(context.Background(), &onebot.Client{}, portal, u, msg)
+	c := got.Parts[0].Content
+	if got.ReplyTo == nil || c.MsgType != event.MsgImage || c.Body != "[Image] caption" || c.FileName != "photo.jpg" || c.Info.Width != 0 || !bytes.Equal(jpg.Bytes(), u.data) {
+		t.Fatalf("unexpected photo: %+v", c)
+	}
+}

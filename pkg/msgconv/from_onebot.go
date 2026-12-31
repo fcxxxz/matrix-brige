@@ -40,6 +40,7 @@ func (mc *MessageConverter) OnebotToMatrix(
 	mentions := make([]string, 0)
 
 	var contentBuilder strings.Builder
+	var imageOffset int
 	var faces []inlineFace
 
 	segments := msg.Message.([]onebot.ISegment)
@@ -73,9 +74,11 @@ func (mc *MessageConverter) OnebotToMatrix(
 			mentions = append(mentions, target)
 		case *onebot.ImageSegment:
 			mediaParts = append(mediaParts, mc.convertMediaMessage(ctx, v))
+			imageOffset = contentBuilder.Len()
 			fmt.Fprint(&contentBuilder, "[Image]")
 		case *onebot.MarketFaceSegment:
 			mediaParts = append(mediaParts, mc.convertMediaMessage(ctx, v))
+			imageOffset = contentBuilder.Len()
 			fmt.Fprint(&contentBuilder, "[Image]")
 		case *onebot.RecordSegment:
 			mediaParts = append(mediaParts, mc.convertMediaMessage(ctx, v))
@@ -102,7 +105,21 @@ func (mc *MessageConverter) OnebotToMatrix(
 	}
 
 	if part == nil {
-		if len(segments) > 1 && len(mediaParts) >= 1 { // mixed image and text
+		if len(mediaParts) == 1 && mediaParts[0].Content.MsgType == event.MsgImage && mediaParts[0].Content.Info != nil && mediaParts[0].Content.Info.Width == 0 && len(faces) == 0 && len(segments) > 1 {
+			// Keep a single photo as native media, even with a reply or
+			// caption. Inline HTML images can be rendered as tiny previews.
+			part = mediaParts[0]
+			body := contentBuilder.String()
+			caption := strings.TrimSpace(body[:imageOffset] + body[imageOffset+len("[Image]"):])
+			if caption != "" {
+				part.Content.Body = caption
+				if part.Content.FileName == "" {
+					part.Content.FileName = "image"
+				}
+			} else {
+				part.Content.Body = part.Content.FileName
+			}
+		} else if len(segments) > 1 && len(mediaParts) >= 1 { // mixed image and text
 			var imagesHTML strings.Builder
 			for _, media := range mediaParts {
 				imagesHTML.WriteString(inlineMedia(media.Content))
