@@ -354,6 +354,100 @@ var qqEmoji = map[string]string{
 	"415": "划龙舟",
 	"416": "中龙舟",
 	"417": "大龙舟",
+	"418": "填罐罐",
+	"419": "火车",
+	"420": "中火车",
+	"421": "大火车",
+	"422": "粽于等到你",
+	"423": "复兴号",
+	"424": "续标识",
+	"425": "求放过",
+	"426": "玩火",
+	"427": "偷感",
+	"428": "收到",
+	"429": "蛇年快乐",
+	"430": "蛇身",
+	"431": "蛇尾",
+	"432": "灵蛇献瑞",
+	"433": "大鸽",
+	"434": "鸽来了",
+	"435": "关我鸟事",
+	"436": "跟鸽走",
+	"437": "鸽鸽生气",
+	"438": "可靠",
+	"439": "鸽瞅瞅",
+	"440": "鸽喜欢",
+	"441": "相信鸽",
+	"442": "鸽王",
+	"449": "+1",
+	"450": "撇嘴",
+	"451": "色",
+	"452": "微笑",
+	"453": "发呆",
+	"454": "得意",
+	"455": "害羞",
+	"456": "闭嘴",
+	"457": "睡",
+	"458": "我吗",
+	"459": "优雅",
+	"460": "硬撑",
+	"461": "宕机",
+	"462": "无语",
+	"463": "新年快乐",
+	"464": "马上到",
+	"465": "拆红包",
+	"466": "羞羞哒",
+	"467": "摇花手",
+	"468": "失眠",
+	"469": "坚毅",
+	"470": "马到成功",
+	"471": "深情",
+	"472": "心动",
+	"473": "爱意",
+	"474": "给你一拳",
+	"475": "干饭",
+	"476": "不是吧",
+	"477": "你懂的",
+	"478": "对的对的",
+	"479": "不对不对",
+	"480": "散味儿",
+	"481": "学习",
+	"482": "热化了",
+	"483": "略",
+	"484": "比爱心",
+	"485": "开学啦",
+	"486": "开学啦2",
+	"487": "开学啦3",
+	"488": "开学大吉",
+	"489": "知识增加",
+	"490": "能送我吗",
+	"491": "自信学霸",
+	"492": "让我细品",
+	"493": "又是早八",
+	"494": "举杯邀月",
+	"495": "兔来",
+	"496": "阴晴圆缺",
+	"497": "休假了",
+	"498": "中!",
+	"499": "观月C位",
+	"500": "秋秋赏月",
+	"501": "秋秋之约",
+	"502": "秋秋泛舟",
+	"503": "秋愿达成",
+	"504": "同你玩",
+	"505": "送花花",
+	"506": "捡到宝了",
+	"507": "被发现了",
+	"508": "马可波罗",
+	"509": "李白",
+	"510": "妲己",
+	"511": "朵莉亚",
+	"512": "王者召唤",
+	"513": "王者开大",
+	"514": "王者连招",
+	"515": "王者再战",
+	"524": "朵莉亚",
+	"544": "好运加持",
 }
 
 var wechatEmoji = strings.NewReplacer(
@@ -482,10 +576,28 @@ var wechatEmoji = strings.NewReplacer(
 	"[笑脸]", "😁", "[Happy]", "😁",
 )
 
-func convertOnebotFace(client *onebot.Client, id string) string {
+// NapCat includes the native label for new face IDs before desktop assets
+// catch up. Prefer known labels so forwarded faces retain a stable alt text.
+func onebotFaceName(id string, data map[string]any) string {
+	if name := qqEmoji[id]; name != "" {
+		return name
+	}
+	raw, _ := data["raw"].(map[string]any)
+	for _, v := range []any{raw["faceText"], data["faceText"], data["text"]} {
+		if label, ok := v.(string); ok {
+			label = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(label), "/"))
+			if label != "" && len(label) <= 96 && !strings.ContainsAny(label, "[]\r\n") {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
+func convertOnebotFace(client *onebot.Client, id string, data map[string]any) string {
 	agentType := client.GetAgentType()
 	if agentType == onebot.AgentLLOneBot || agentType == onebot.AgentNapCat {
-		if v, ok := qqEmoji[id]; ok {
+		if v := onebotFaceName(id, data); v != "" {
 			return qqFaceText(id, v)
 		}
 	}
@@ -502,6 +614,9 @@ func convertOnebotEmoji(client *onebot.Client, content string) string {
 }
 
 func qqFaceText(id, name string) string {
+	if id == "544" {
+		return "🍀[好运加持]"
+	}
 	if id == "277" {
 		return "🐶[汪汪]"
 	}

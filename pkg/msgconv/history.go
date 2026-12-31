@@ -114,7 +114,7 @@ func nodeText(value any) string {
 			b.WriteString("[图片]")
 		case "face":
 			id := fmt.Sprint(data["id"])
-			if name := qqEmoji[id]; name != "" {
+			if name := onebotFaceName(id, data); name != "" {
 				b.WriteString(qqFaceText(id, name))
 			} else {
 				b.WriteString("[表情]")

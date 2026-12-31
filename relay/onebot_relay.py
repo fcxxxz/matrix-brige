@@ -508,8 +508,9 @@ def matrix_trigger_payload_from_context(context, message_id, self_id):
     group_id = _as_str(context.get("group_id")).strip()
     body = _as_str(context.get("body"))
     message_id = _as_str(message_id).strip()
-    if not group_id or not message_id or not body.strip():
+    if not group_id or not message_id:
         return None
+    # Media with no caption still needs attribution, without a synthetic command.
     identity_verified = bool(context.get("internal") and context.get("user_id"))
     return {
         "group_id": group_id,
@@ -518,6 +519,7 @@ def matrix_trigger_payload_from_context(context, message_id, self_id):
         "display": _as_str(context.get("display")).strip() or "Matrix",
         "user_id": _as_str(context.get("user_id")).strip() if identity_verified else "",
         "body": body,
+        **({"record_only": True} if not body.strip() else {}),
         "identity_verified": identity_verified,
     }
 

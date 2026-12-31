@@ -83,6 +83,25 @@ class MatrixTriggerRelayTest(unittest.TestCase):
         self.assertEqual(sent["params"]["message"][1]["data"]["text"], "fcxxz：你好")
         self.assertEqual(sent["params"]["message"][0]["type"], "reply")
 
+    def test_media_only_registers_sender_without_waking(self):
+        for kind in ("image", "video", "file", "record", "face"):
+            for prefix in ("", "【MX Alice|@alice:example.org】"):
+                parts = [{"type": kind, "data": {}}]
+                if prefix:
+                    parts.insert(0, {"type": "text", "data": {"text": prefix}})
+                ctx = relay._pylon_send_group_context({
+                    "action": "send_group_msg",
+                    "params": {"group_id": 42, "message": parts},
+                })
+                payload = relay.matrix_trigger_payload_from_context(ctx, "123", "77")
+                self.assertTrue(payload["record_only"])
+                self.assertEqual(payload["identity_verified"], bool(prefix))
+                self.assertEqual(payload["body"], "")
+                self.assertEqual(payload["user_id"], "@alice:example.org" if prefix else "")
+        self.assertIsNone(relay.matrix_trigger_payload_from_context(ctx, "", "77"))
+        ctx["body"] = "q help"
+        self.assertFalse(relay.matrix_trigger_payload_from_context(ctx, "124", "77").get("record_only"))
+
     def test_qq_visible_text_does_not_leak_matrix_user_id(self):
         formatted = relay._format_mx_sender_text(
             "【MX Alice|@alice:example.org】hello"

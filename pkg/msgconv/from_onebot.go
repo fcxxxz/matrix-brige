@@ -59,7 +59,7 @@ func (mc *MessageConverter) OnebotToMatrix(
 		case *onebot.FaceSegment:
 			faceID := v.ID()
 			start := contentBuilder.Len()
-			contentBuilder.WriteString(convertOnebotFace(client, faceID))
+			contentBuilder.WriteString(convertOnebotFace(client, faceID, v.Data))
 			if client.GetAgentType() != onebot.AgentWeChat {
 				if url := mc.faceURL(ctx, faceID); url != "" {
 					faces = append(faces, inlineFace{start, contentBuilder.Len(), url})
