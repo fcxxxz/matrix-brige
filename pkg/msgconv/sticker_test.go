@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/color"
 	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -91,16 +93,31 @@ func TestStickerToMatrix(t *testing.T) {
 	}
 }
 
-func TestQQRenamedSticker(t *testing.T) {
+func TestStickerFalsePositives(t *testing.T) {
 	name := strings.Repeat("ab", 16) + ".jpg"
-	img := onebot.NewImage(name, name)
-	for _, n := range []int{480, 512} {
-		if w, h := stickerDimensions(img, name, testGIF(t, n, n)); w != 160 || h != 160 {
-			t.Fatal(n, w, h)
-		}
+	seg := onebot.NewImage(name, name)
+	if w, h := stickerDimensions(seg, name, testGIF(t, 480, 480)); w != 0 || h != 0 {
+		t.Fatal("filename-only guess", w, h)
 	}
-	for _, bounds := range [][2]int{{512, 256}, {720, 720}} {
-		if w, h := stickerDimensions(img, name, testGIF(t, bounds[0], bounds[1])); w != 0 || h != 0 {
+	for _, sub := range []int{1, 13} {
+		seg.Data["sub_type"] = sub
+		seg.Data["summary"] = "[动画表情]"
+		for _, size := range []int{200, 300} {
+			im := image.NewRGBA(image.Rect(0, 0, size, size))
+			var jpg, pngData bytes.Buffer
+			if err := jpeg.Encode(&jpg, im, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := png.Encode(&pngData, im); err != nil {
+				t.Fatal(err)
+			}
+			for _, b := range [][]byte{jpg.Bytes(), pngData.Bytes()} {
+				if w, h := stickerDimensions(seg, name, b); w != 0 || h != 0 {
+					t.Fatal("static image resized", sub, w, h)
+				}
+			}
+		}
+		if w, h := stickerDimensions(seg, name, testGIF(t, 480, 480)); w != 160 || h != 160 {
 			t.Fatal(w, h)
 		}
 	}

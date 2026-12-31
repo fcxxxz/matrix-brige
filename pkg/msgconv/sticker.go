@@ -9,7 +9,6 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
-	"regexp"
 
 	"github.com/duo/matrix-pylon/pkg/onebot"
 	"maunium.net/go/mautrix/event"
@@ -17,32 +16,26 @@ import (
 
 const stickerMaxSide = 160
 
-// QQ may deliver a square animated sticker with a generated JPEG filename.
-// Limit this fallback to that narrow case, not arbitrary GIF attachments.
-var qqGIFName = regexp.MustCompile(`(?i)^[a-f0-9]{32}\.jpg$`)
-
-// NapCat sends custom QQ stickers as image segments, and market faces
-// may arrive either as mface or as an image carrying emoji_id.
-func stickerDimensions(seg onebot.ISegment, fileName string, data []byte) (int, int) {
-	fallback := false
+// NapCat also labels static photos as [动画表情]. Only resize explicit
+// market faces and GIFs with QQ sticker metadata. A filename alone is
+// not evidence that an attachment is a sticker.
+func stickerDimensions(seg onebot.ISegment, _ string, data []byte) (int, int) {
 	switch s := seg.(type) {
 	case *onebot.MarketFaceSegment:
 	case *onebot.ImageSegment:
-		summary, _ := s.Data["summary"].(string)
-		if !s.IsSticker() && fmt.Sprint(s.Data["sub_type"]) != "1" && summary != "[动画表情]" && summary != "[表情]" {
-			if !qqGIFName.MatchString(fileName) || !bytes.HasPrefix(data, []byte("GIF8")) {
+		rawID := s.Data["emoji_id"]
+		emojiID := fmt.Sprint(rawID)
+		if emojiID == "" || rawID == nil || emojiID == "0" {
+			summary, _ := s.Data["summary"].(string)
+			if !bytes.HasPrefix(data, []byte("GIF8")) || (fmt.Sprint(s.Data["sub_type"]) != "1" && summary != "[动画表情]" && summary != "[表情]") {
 				return 0, 0
 			}
-			fallback = true
 		}
 	default:
 		return 0, 0
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 {
-		return 0, 0
-	}
-	if fallback && (cfg.Width != cfg.Height || cfg.Width > 512) {
 		return 0, 0
 	}
 	long := max(cfg.Width, cfg.Height)
