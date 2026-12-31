@@ -1,7 +1,10 @@
 package msgconv
 
 import (
+	"bytes"
 	"context"
+	"image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +26,13 @@ type testFaceBot struct {
 
 func (b *testFaceBot) UploadMedia(_ context.Context, room id.RoomID, data []byte, name, mime string) (id.ContentURIString, *event.EncryptedFileInfo, error) {
 	b.uploads++
-	if room != "" || name != "s277.png" || mime != "image/png" || string(data) != "sample" {
+	if room != "" || mime != "image/png" {
+		return "", nil, os.ErrInvalid
+	}
+	if name == "s361.png" && bytes.HasPrefix(data, []byte("\x89PNG")) {
+		return "mxc://example.org/laugh", nil, nil
+	}
+	if name != "s277.png" || string(data) != "sample" {
 		return "", nil, os.ErrInvalid
 	}
 	return "mxc://example.org/dog", nil, nil
@@ -56,7 +65,7 @@ func TestQQFace(t *testing.T) {
 	if strings.Count(mixed.FormattedBody, "<img ") != 2 || !strings.HasPrefix(mixed.FormattedBody, "🐶[汪汪] &lt;a&gt;<br/>") || !strings.HasSuffix(mixed.FormattedBody, " /汪汪") || bot.uploads != 1 {
 		t.Fatalf("mixed: %+v uploads %d", mixed, bot.uploads)
 	}
-	if got := conv(onebot.NewFace("361")); got.Body != "[狗狗笑哭]" || got.FormattedBody != "" {
+	if got := conv(onebot.NewFace("361")); got.Body != "[狗狗笑哭]" || !strings.Contains(got.FormattedBody, "mxc://example.org/laugh") {
 		t.Fatal(got)
 	}
 	if got := conv(onebot.NewFace("9999")); got.Body != "[表情9999]" || got.FormattedBody != "" {
@@ -64,5 +73,31 @@ func TestQQFace(t *testing.T) {
 	}
 	if got := nodeText([]any{map[string]any{"type": "face", "data": map[string]any{"id": 277}}}); got != "🐶[汪汪]" {
 		t.Fatal(got)
+	}
+}
+
+func TestBundledQQFaces(t *testing.T) {
+	assets, err := builtInFaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assets.File) < 470 {
+		t.Fatal(len(assets.File))
+	}
+	store := faceStore{dir: filepath.Join(t.TempDir(), "no-import")}
+	for _, entry := range assets.File {
+		data, err := store.read(entry.Name)
+		if err != nil {
+			t.Fatal(entry.Name, err)
+		}
+		if _, err = png.Decode(bytes.NewReader(data)); err != nil {
+			t.Fatal(entry.Name, err)
+		}
+	}
+	for _, name := range []string{"s277.png", "s544.png"} {
+		data, err := fs.ReadFile(assets, name)
+		if err != nil || !bytes.Contains(data, []byte("acTL")) {
+			t.Fatalf("expected animated %s", name)
+		}
 	}
 }

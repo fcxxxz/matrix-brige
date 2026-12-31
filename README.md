@@ -32,13 +32,11 @@ QQ ↔ NapCat ↔ onebot-relay:23456 ↔ matrix-pylon:23457 ↔ Synapse ↔ Matr
 
 不要将上述 Compose 服务与使用相同注册信息的线上实例同时启动。运行时配置、注册文件、数据库和中继状态均留在本地。备份和迁移 Synapse 时同时保留媒体目录和数据库，以免头像地址存在但图片无法读取。
 
-### 可选的 QQ 表情
+### 内置 QQ 表情
 
-从自己的 QQ 客户端资源目录导入。导入目录下应有 `static/` 或 `apng/`，文件名形如 `s277.png`。同编号优先选动态版本。仓库不分发 QQ 图片。
+Go 桥内置 470 个系统表情，包括「汪汪」和「好运加持」。安装后无需导入，也不用在运行时访问 QQ 资源站。表情首次使用时由桥上传到自己的 Matrix 媒体服务。客户端不支持内嵌图片时会显示文字。
 
-```sh
-python3 deploy/import-faces.py /path/to/emoji-resource/sysface_res
-```
+如需替换图片或补充新编号，可选用 `data/qq-faces/s编号.png`。文件不存在时自动使用内置版本。已上传的编号优先复用 Matrix 缓存。资源说明见 [内置表情](pkg/msgconv/qqfaces/README.md)。
 
 ### AstrBot 引用识别（可选）
 
@@ -48,7 +46,7 @@ python3 deploy/import-faces.py /path/to/emoji-resource/sysface_res
 
 ### 开发和测试
 
-Go 版本见 [go.mod](go.mod)，本地测试需 C 编译器以支持 SQLite。生产构建通过 Dockerfile 安装 libolm。中继使用 Python 3.11。
+桥接核心和表情处理使用 Go，源码编译版本见 [go.mod](go.mod)。OneBot 中继单独使用 Python 3.11。通过 Docker Compose 部署时，宿主机无需安装 Go 或 Python。以下命令用于本地开发，SQLite 测试还需要 C 编译器。
 
 ```sh
 CGO_ENABLED=1 go test -tags nocrypto ./...

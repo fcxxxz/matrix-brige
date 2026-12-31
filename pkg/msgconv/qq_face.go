@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -51,7 +49,7 @@ func (mc *MessageConverter) faceURL(ctx context.Context, faceID string) string {
 			return cached, nil
 		}
 		name := "s" + faceID + ".png"
-		data, err := os.ReadFile(filepath.Join(mc.faces.dir, name))
+		data, err := mc.faces.read(name)
 		if err != nil {
 			return "", err
 		}
