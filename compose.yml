@@ -1,0 +1,35 @@
+services:
+  matrix-pylon:
+    build:
+      context: .
+      args:
+        COMMIT: ${COMMIT:-unknown}
+    volumes:
+      - ./data:/data
+    networks: [bridge]
+    restart: "on-failure:3"
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+  onebot-relay:
+    build: ./relay
+    depends_on: [matrix-pylon]
+    volumes:
+      - ./state:/state
+    environment:
+      MX_SELF_DISPLAY_NAME: ${MX_SELF_DISPLAY_NAME:-fcxxz}
+      MX_SELF_USER_ID: ${MX_SELF_USER_ID:-@bridge:example.org}
+      SELF_QQ_FALLBACK_NAME: ${SELF_QQ_FALLBACK_NAME:-QQ}
+      ASTRBOT_MX_TRIGGER_HOST: ${ASTRBOT_MX_TRIGGER_HOST:-}
+    networks: [bridge]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 20m
+        max-file: "3"
+networks:
+  bridge:
+    name: ${BRIDGE_NETWORK:-matrix-brige}

@@ -1,0 +1,9 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!pkg/
+!pkg/**
+!build.sh
+!docker-run.sh

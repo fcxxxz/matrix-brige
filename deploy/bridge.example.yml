@@ -1,0 +1,19 @@
+# 合并到生成的 data/config.yaml，保留其余键
+network:
+    onebot:
+        endpoint: "0.0.0.0:23457"
+        request_timeout: 60s
+bridge:
+    relay:
+        enabled: true
+        admin_only: true
+        default_relays: []
+        message_formats:
+            m.text: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】{{ .Message }}"
+            m.notice: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】{{ .Message }}"
+            m.emote: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】* {{ .Message }}"
+            m.file: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】sent a file{{ if .Caption }}: {{ .Caption }}{{ end }}"
+            m.image: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】{{ .Caption }}"
+            m.audio: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】sent an audio file{{ if .Caption }}: {{ .Caption }}{{ end }}"
+            m.video: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】sent a video{{ if .Caption }}: {{ .Caption }}{{ end }}"
+            m.location: "【MX {{ .Sender.DisambiguatedName }}|{{ .Sender.UserID }}】sent a location{{ if .Caption }}: {{ .Caption }}{{ end }}"
