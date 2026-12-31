@@ -1,0 +1,107 @@
+package msgconv
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/gif"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/duo/matrix-pylon/pkg/onebot"
+	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+)
+
+func testGIF(t *testing.T, w, h int) []byte {
+	t.Helper()
+	frame := image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.Black, color.White})
+	var out bytes.Buffer
+	if err := gif.EncodeAll(&out, &gif.GIF{Image: []*image.Paletted{frame, frame}, Delay: []int{5, 5}}); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestStickerDimensions(t *testing.T) {
+	for _, tc := range []struct {
+		key        string
+		value      any
+		w, h, x, y int
+	}{
+		{"sub_type", float64(1), 512, 512, 160, 160},
+		{"sub_type", "1", 480, 480, 160, 160},
+		{"emoji_id", "abc", 600, 300, 160, 80},
+		{"summary", "[动画表情]", 300, 600, 80, 160},
+		{"sub_type", 1, 48, 48, 48, 48},
+		{"sub_type", 0, 512, 512, 0, 0},
+		{"summary", "[图片]", 480, 480, 0, 0},
+	} {
+		seg := onebot.NewImage("file", "test")
+		seg.Data[tc.key] = tc.value
+		x, y := stickerDimensions(seg, "normal.gif", testGIF(t, tc.w, tc.h))
+		if x != tc.x || y != tc.y {
+			t.Errorf("%+v: got %d x %d", tc, x, y)
+		}
+	}
+	if w, h := stickerDimensions(&onebot.MarketFaceSegment{}, "test.gif", testGIF(t, 480, 240)); w != 160 || h != 80 {
+		t.Fatal(w, h)
+	}
+	if w, h := stickerDimensions(&onebot.MarketFaceSegment{}, "test.gif", []byte("bad")); w != 0 || h != 0 {
+		t.Fatal(w, h)
+	}
+}
+
+type stickerUpload struct {
+	bridgev2.MatrixAPI
+	data []byte
+}
+
+func (u *stickerUpload) UploadMedia(_ context.Context, _ id.RoomID, b []byte, _, _ string) (id.ContentURIString, *event.EncryptedFileInfo, error) {
+	u.data = bytes.Clone(b)
+	return "mxc://example.org/sticker", nil, nil
+}
+func TestStickerToMatrix(t *testing.T) {
+	data := testGIF(t, 512, 512)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(data) }))
+	defer server.Close()
+	seg := onebot.NewImage("test.gif", "test.gif")
+	seg.Data["emoji_id"] = "test"
+	seg.Data["url"] = server.URL + "/test.gif"
+	mc := NewMessageConverter(nil)
+	u := &stickerUpload{}
+	portal := &bridgev2.Portal{Portal: &database.Portal{MXID: "!test:example.org"}}
+	convert := func(segments ...onebot.ISegment) *event.MessageEventContent {
+		return mc.OnebotToMatrix(context.Background(), &onebot.Client{}, portal, u, &onebot.Message{Message: segments}).Parts[0].Content
+	}
+	c := convert(seg)
+	encoded, err := json.Marshal(c)
+	if err != nil || c.MsgType != event.MsgImage || !bytes.Contains(encoded, []byte(`"w":160`)) || !bytes.Contains(encoded, []byte(`"h":160`)) || !bytes.Equal(data, u.data) {
+		t.Fatal(string(encoded), err)
+	}
+	mixed := convert(seg, onebot.NewText("hello"))
+	if !strings.Contains(mixed.FormattedBody, `width="160" height="160"`) || !strings.Contains(mixed.FormattedBody, "hello") {
+		t.Fatal(mixed.FormattedBody)
+	}
+}
+
+func TestQQRenamedSticker(t *testing.T) {
+	name := strings.Repeat("ab", 16) + ".jpg"
+	img := onebot.NewImage(name, name)
+	for _, n := range []int{480, 512} {
+		if w, h := stickerDimensions(img, name, testGIF(t, n, n)); w != 160 || h != 160 {
+			t.Fatal(n, w, h)
+		}
+	}
+	for _, bounds := range [][2]int{{512, 256}, {720, 720}} {
+		if w, h := stickerDimensions(img, name, testGIF(t, bounds[0], bounds[1])); w != 0 || h != 0 {
+			t.Fatal(w, h)
+		}
+	}
+}

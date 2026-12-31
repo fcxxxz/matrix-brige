@@ -103,12 +103,11 @@ func (mc *MessageConverter) OnebotToMatrix(
 
 	if part == nil {
 		if len(segments) > 1 && len(mediaParts) >= 1 { // mixed image and text
-			var imagesMarkdown strings.Builder
-			for _, part := range mediaParts {
-				fmt.Fprintf(&imagesMarkdown, "![%s](%s)\n", part.Content.FileName, part.Content.URL)
+			var imagesHTML strings.Builder
+			for _, media := range mediaParts {
+				imagesHTML.WriteString(inlineMedia(media.Content))
+				imagesHTML.WriteString("<br/>")
 			}
-
-			rendered := format.RenderMarkdown(imagesMarkdown.String(), true, false)
 			content := contentBuilder.String()
 			part = &bridgev2.ConvertedMessagePart{
 				Type: event.EventMessage,
@@ -116,7 +115,7 @@ func (mc *MessageConverter) OnebotToMatrix(
 					MsgType:       event.MsgText,
 					Format:        event.FormatHTML,
 					Body:          content,
-					FormattedBody: fmt.Sprintf("%s\n%s", rendered.FormattedBody, renderFaces(content, faces)),
+					FormattedBody: fmt.Sprintf("%s\n%s", imagesHTML.String(), renderFaces(content, faces)),
 				},
 			}
 		} else if len(mediaParts) == 1 {
@@ -247,6 +246,8 @@ func (mc *MessageConverter) reploadAttachment(ctx context.Context, seg onebot.IS
 		fileName = fileName + mime.Extension()
 	}
 	content.Info.Size = len(data)
+	// UploadMedia may encrypt data in place. Inspect the header first.
+	content.Info.Width, content.Info.Height = stickerDimensions(seg, fileName, data)
 	content.FileName = fileName
 
 	content.URL, content.File, err = getIntent(ctx).UploadMedia(ctx, getPortal(ctx).MXID, data, fileName, mime.String())
