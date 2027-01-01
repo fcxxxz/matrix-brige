@@ -76,14 +76,52 @@ func TestForwardMedia(t *testing.T) {
 	portal := &bridgev2.Portal{Portal: &database.Portal{MXID: "!test:example.org"}}
 	result := NewMessageConverter(nil).OnebotToMatrix(context.Background(), nil, portal, historyIntent{}, msg)
 	parts := result.Parts
-	if calls != 3 || len(parts) != 3 || !strings.Contains(parts[0].Content.Body, "甲：[图片][图片 1][视频]\n乙：[视频 2][提及][嵌套聊天记录]") {
+	if calls != 3 || len(parts) != 2 || !strings.Contains(parts[0].Content.Body, "甲：[图片][图片 1][视频]\n乙：[视频 2][提及][嵌套聊天记录]") {
 		t.Fatalf("calls %d parts %d text %s", calls, len(parts), parts[0].Content.Body)
 	}
-	if parts[1].ID == parts[2].ID || parts[1].Content.MsgType != event.MsgImage || parts[1].Content.Body != "甲：[图片 1]" || parts[1].Content.URL != "mxc://example.org/forward.png" {
-		t.Fatalf("bad photo %+v", parts[1].Content)
+	if !strings.Contains(parts[0].Content.FormattedBody, `<img src="mxc://example.org/forward.png"`) || !strings.Contains(parts[0].Content.FormattedBody, `alt="[图片 1]"`) {
+		t.Fatal(parts[0].Content.FormattedBody)
 	}
-	video := parts[2].Content
+	video := parts[1].Content
 	if video.MsgType != event.MsgVideo || video.Body != "乙：[视频 2]" || video.URL != "mxc://example.org/forward.mp4" || video.Info.ThumbnailURL != "mxc://example.org/preview.jpg" || video.Info.ThumbnailInfo.Height != 480 || video.Info.Size != len(movie) || video.Mentions.Room {
 		t.Fatalf("bad video %+v %+v", video, video.Info)
+	}
+}
+
+func TestHistoryThreePhotos(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 32, 24))); err != nil {
+		t.Fatal(err)
+	}
+	old := historyHTTP.Transport
+	defer func() { historyHTTP.Transport = old }()
+	calls := 0
+	historyHTTP.Transport = historyTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.URL.Hostname() != "multimedia.nt.qq.com.cn" {
+			t.Fatal("unexpected host")
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(buf.Bytes())), ContentLength: int64(buf.Len())}, nil
+	})
+	var nodes []any
+	for i := 0; i < 8; i++ {
+		parts := []any{map[string]any{"type": "text", "data": map[string]any{"text": "文本 <a>"}}}
+		if i == 1 || i == 4 || i == 6 {
+			parts = append(parts, map[string]any{"type": "image", "data": map[string]any{"url": "https://multimedia.nt.qq.com.cn/download?appid=1&fileid=fixture"}})
+		}
+		nodes = append(nodes, map[string]any{"sender": map[string]any{"nickname": "样本"}, "message": parts})
+	}
+	msg := &onebot.Message{Message: []onebot.ISegment{&onebot.ForwardSegment{Segment: onebot.Segment{Type: "forward", Data: map[string]any{"content": nodes}}}}}
+	p := &bridgev2.Portal{Portal: &database.Portal{MXID: "!room:example.org"}}
+	got := NewMessageConverter(nil).OnebotToMatrix(context.Background(), nil, p, historyIntent{}, msg)
+	c := got.Parts[0].Content
+	if calls != 3 || len(got.Parts) != 1 || strings.Count(c.FormattedBody, "<img ") != 3 || strings.Count(c.FormattedBody, "样本：") != 8 || strings.Contains(c.FormattedBody, "<a>") || strings.Contains(c.FormattedBody, "fileid") {
+		t.Fatal(c.FormattedBody)
+	}
+	for _, raw := range []string{"https://multimedia.nt.qq.com.cn.invalid/a", "https://other.qq.com.cn/a", "https://evil@multimedia.nt.qq.com.cn/a"} {
+		req, _ := http.NewRequest("GET", raw, nil)
+		if qqHistoryURL(req.URL) {
+			t.Fatal("unexpected URL accepted")
+		}
 	}
 }

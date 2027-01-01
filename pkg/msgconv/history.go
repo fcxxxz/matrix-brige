@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"github.com/duo/matrix-pylon/pkg/onebot"
+	"html"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
 	"strings"
@@ -17,6 +19,8 @@ func (mc *MessageConverter) historyParts(ctx context.Context, client *onebot.Cli
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	parts := []*bridgev2.ConvertedMessagePart{{Type: event.EventMessage, Content: &event.MessageEventContent{MsgType: event.MsgText, Mentions: &event.Mentions{}}}}
+	images := make(map[string]string)
+	mediaIndex := 0
 	budget := mc.MaxFileSize
 	attempts := 0
 	media := func(name, kind string, data map[string]any) string {
@@ -32,7 +36,18 @@ func (mc *MessageConverter) historyParts(ctx context.Context, client *onebot.Cli
 		if kind == "video" {
 			label = "视频"
 		}
-		marker := fmt.Sprintf("[%s %d]", label, len(parts))
+		mediaIndex++
+		marker := fmt.Sprintf("[%s %d]", label, mediaIndex)
+		// Keep unencrypted photos in the same Matrix event as the sender
+		// and text. Encrypted files need a native attachment for decryption.
+		if kind != "video" && part.Content.File == nil && part.Content.URL != "" {
+			src := string(part.Content.URL)
+			images[marker] = src
+			if mc.Bridge != nil && mc.Bridge.DB != nil {
+				mc.Bridge.DB.KV.Set(ctx, historyImageKey(src), "1")
+			}
+			return marker
+		}
 		part.ID = networkid.PartID(fmt.Sprintf("history-%03d", len(parts)))
 		part.Content.Body = name + "：" + marker
 		part.Content.Mentions = &event.Mentions{}
@@ -42,7 +57,11 @@ func (mc *MessageConverter) historyParts(ctx context.Context, client *onebot.Cli
 	// parse_mult_msg may have already expanded the record, including nested forwards.
 	var faces []inlineFace
 	face := func(id string, start, end int) {
-		if len(faces) < 80 {
+		if src := images[id]; src != "" {
+			faces = append(faces, inlineFace{start, end, src})
+			return
+		}
+		if !strings.HasPrefix(id, "[") && len(faces) < 80 {
 			if u := mc.faceURL(ctx, id); u != "" {
 				faces = append(faces, inlineFace{start, end, u})
 			}
@@ -68,7 +87,7 @@ func (mc *MessageConverter) historyParts(ctx context.Context, client *onebot.Cli
 	parts[0].Content.Body = title + body
 	if len(faces) > 0 {
 		parts[0].Content.Format = event.FormatHTML
-		parts[0].Content.FormattedBody = event.TextToHTML(title) + renderFaces(body, faces)
+		parts[0].Content.FormattedBody = event.TextToHTML(title) + renderHistoryHTML(body, faces)
 	}
 	return parts
 }
@@ -162,6 +181,9 @@ func renderNode(value any, media func(string, map[string]any) string, remaining 
 		kind, _ := seg["type"].(string)
 		if media != nil && (kind == "video" || kind == "image" || kind == "mface") && b.Len()+12 <= remaining {
 			if marker := media(kind, data); marker != "" {
+				if spans != nil && kind != "video" {
+					*spans = append(*spans, inlineFace{b.Len(), b.Len() + len(marker), marker})
+				}
 				b.WriteString(marker)
 				continue
 			}
@@ -209,4 +231,23 @@ func renderNode(value any, media func(string, map[string]any) string, remaining 
 		}
 	}
 	return trimmed
+}
+
+func historyImageKey(src string) database.Key { return database.Key("qq.history.image." + src) }
+
+func renderHistoryHTML(body string, spans []inlineFace) string {
+	var b strings.Builder
+	pos := 0
+	for _, s := range spans {
+		b.WriteString(event.TextToHTML(body[pos:s.start]))
+		label := body[s.start:s.end]
+		if strings.HasPrefix(label, "[图片 ") {
+			fmt.Fprintf(&b, `<a href="%s"><img src="%s" alt="%s" width="280"></a>`, html.EscapeString(s.url), html.EscapeString(s.url), html.EscapeString(label))
+		} else {
+			b.WriteString(renderFaces(label, []inlineFace{{0, len(label), s.url}}))
+		}
+		pos = s.end
+	}
+	b.WriteString(event.TextToHTML(body[pos:]))
+	return b.String()
 }

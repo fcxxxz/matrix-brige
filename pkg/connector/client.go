@@ -19,6 +19,7 @@ type resyncQueueItem struct {
 }
 
 type PylonClient struct {
+	forwards  forwardQueue
 	main      *PylonConnector
 	userLogin *bridgev2.UserLogin
 	client    *onebot.Client

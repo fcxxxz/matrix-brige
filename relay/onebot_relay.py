@@ -749,6 +749,38 @@ def _matrix_history_request(data, self_id):
     title = "合并转发的聊天记录\n"
     if not sender["body"].startswith(title):
         return None
+    kind = params.get("message_type")
+    if kind not in {"private", "group"}:
+        return None
+    target = "group_id" if kind == "group" else "user_id"
+    selection = params.get("pylon_selection")
+    if selection is not None:
+        if not isinstance(selection, list) or not 2 <= len(selection) <= 100:
+            return None
+        nodes = []
+        for row in selection:
+            if not isinstance(row, dict):
+                return None
+            content = row.get("content")
+            if not isinstance(content, list) or not content or any(
+                not isinstance(seg, dict) or seg.get("type") not in {"text", "image"}
+                for seg in content
+            ):
+                return None
+            name = str(row.get("name") or sender["display"]).strip()[:64]
+            nodes.append({"type": "node", "data": {
+                "uin": str(self_id), "name": name or "Matrix", "content": content,
+            }})
+    else:
+        nodes = _history_rows(segments, sender, title, self_id)
+        if not nodes:
+            return None
+    return {**data, "action": f"send_{kind}_forward_msg",
+            "params": {target: params[target], "messages": nodes,
+                       "source": sender["display"] + " 转发的聊天记录"}}
+
+
+def _history_rows(segments, sender, title, self_id):
     # Split the text runs only. A native face belongs to its position on
     # the current line, including when it is the entire message.
     rows = [[]]
@@ -781,13 +813,7 @@ def _matrix_history_request(data, self_id):
         nodes.append({"type": "node", "data": {
             "uin": str(self_id), "name": name.strip(), "content": content,
         }})
-    kind = params.get("message_type")
-    if not nodes or kind not in {"private", "group"}:
-        return None
-    target = "group_id" if kind == "group" else "user_id"
-    return {**data, "action": f"send_{kind}_forward_msg",
-            "params": {target: params[target], "messages": nodes,
-                       "source": sender["display"] + " 转发的聊天记录"}}
+    return nodes
 
 
 async def pump_pylon_to_napcat(pylon_ws, napcat_ws, self_id):
@@ -823,6 +849,10 @@ async def pump_pylon_to_napcat(pylon_ws, napcat_ws, self_id):
                 continue
 
             card = _matrix_history_request(data, self_id)
+            if isinstance(data.get("params"), dict) and data["params"].get("pylon_selection") is not None and not card:
+                # Do not send an empty transcript header on malformed input.
+                await pylon_ws.send(json.dumps({"status": "failed", "retcode": 1400, "echo": data.get("echo")}))
+                continue
             if card:
                 # Track the original echo, but never run quoted commands via AstrBot.
                 history_owner = {**context, "body": ""} if context else None

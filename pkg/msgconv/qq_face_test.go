@@ -101,3 +101,19 @@ func TestBundledQQFaces(t *testing.T) {
 		}
 	}
 }
+
+func TestNewYearFace(t *testing.T) {
+	store := faceStore{dir: t.TempDir()}
+	for _, name := range []string{"536", "538", "539", "540", "541", "542", "543"} {
+		data, err := store.read("s" + name + ".png")
+		if err != nil || !bytes.Contains(data, []byte("acTL")) {
+			t.Fatal(name, err)
+		}
+		if _, err = png.Decode(bytes.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if onebotFaceName("536", nil) != "秋秋跨年" {
+		t.Fatal("missing label")
+	}
+}

@@ -149,6 +149,33 @@ class MatrixTriggerRelayAsyncTest(unittest.IsolatedAsyncioTestCase):
 
 
 class NativeHistoryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_sable_selection_card(self):
+        rows = [{"name": "", "content": [{"type": "text", "data": {"text": text}}]}
+                for text in ("第一条", "第二条\n含换行", "q help", "末条：内容")]
+        req = {"action": "send_msg", "echo": "batch", "params": {
+            "message_type": "group", "group_id": "42", "pylon_history": True,
+            "pylon_selection": rows, "message": [{"type": "text", "data": {
+                "text": "【MX Alice|@alice:example.org】合并转发的聊天记录\n"}}]}}
+        async def events():
+            yield json.dumps(req)
+        relay.RECENT_PYLON_SENDS.clear()
+        socket = AsyncMock()
+        with patch.object(relay, "_notify_astrbot_matrix_trigger", AsyncMock()) as notify:
+            await relay.pump_pylon_to_napcat(events(), socket, "77")
+            card = json.loads(socket.send.await_args.args[0])
+            self.assertEqual(card["action"], "send_group_forward_msg")
+            self.assertEqual(card["echo"], "batch")
+            nodes = card["params"]["messages"]
+            self.assertEqual([node["data"]["content"] for node in nodes], [row["content"] for row in rows])
+            self.assertEqual([node["data"]["name"] for node in nodes], ["Alice"] * 4)
+            relay._track_pylon_send_response({"echo": "batch", "data": {"message_id": 92}})
+            await asyncio.sleep(0)
+            notify.assert_awaited_once()
+            ctx = notify.await_args.args[0]
+            self.assertTrue(relay.matrix_trigger_payload_from_context(ctx, "92", "77")["record_only"])
+        req["params"]["pylon_selection"] = []
+        self.assertIsNone(relay._matrix_history_request(req, "77"))
+
     async def test_group_card(self):
         msg = {"action":"send_msg","echo":"test","params":{"message_type":"group","group_id":"37","message":[
             {"type":"text","data":{"text":"【MX Alice|@alice:example.org】合并转发的聊天记录\n甲：你好\n第二行\n乙："}},

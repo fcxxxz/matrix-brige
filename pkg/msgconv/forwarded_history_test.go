@@ -95,8 +95,8 @@ func TestForwardedHistoryReplay(t *testing.T) {
 func TestForwardedHistoryFaceImage(t *testing.T) {
 	mc := NewMessageConverter(nil)
 	mc.faces.dir = t.TempDir()
-	if mc.historyFaceImage("267") != nil {
-		t.Fatal("missing asset")
+	if mc.HistoryFaceImage("267") == nil || mc.HistoryFaceImage("9999") != nil {
+		t.Fatal("embedded asset fallback failed")
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
@@ -105,7 +105,7 @@ func TestForwardedHistoryFaceImage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mc.faces.dir, "s267.png"), buf.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if img := mc.historyFaceImage("267"); img == nil || img.Data["name"] != "s267.png" {
+	if img := mc.HistoryFaceImage("267"); img == nil || img.Data["name"] != "s267.png" {
 		t.Fatal("wrong asset")
 	}
 }

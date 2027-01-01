@@ -20,7 +20,7 @@ func qqHistoryURL(u *url.URL) bool {
 		return false
 	}
 	h := strings.ToLower(u.Hostname())
-	return strings.HasSuffix(h, ".qq.com") || strings.HasSuffix(h, ".qpic.cn") || strings.HasSuffix(h, ".gtimg.cn") || strings.HasSuffix(h, ".qlogo.cn")
+	return h == "multimedia.nt.qq.com.cn" || strings.HasSuffix(h, ".qq.com") || strings.HasSuffix(h, ".qpic.cn") || strings.HasSuffix(h, ".gtimg.cn") || strings.HasSuffix(h, ".qlogo.cn")
 }
 
 var historyHTTP = &http.Client{

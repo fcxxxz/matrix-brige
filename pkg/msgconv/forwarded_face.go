@@ -4,14 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"os"
-	"path/filepath"
+	"net/http"
 	"strings"
 
 	"github.com/duo/matrix-pylon/pkg/onebot"
 	"golang.org/x/net/html"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 )
 
 // Sable sends one event per selected message. Only unwrap the fallback if it
@@ -36,7 +36,7 @@ func (mc *MessageConverter) forwardedText(ctx context.Context, evt *event.Event,
 	formatted, _ := original["formatted_body"].(string)
 	// The plain fallback is authoritative. Never activate a quoted mention.
 	text := func() []onebot.ISegment { return []onebot.ISegment{onebot.NewText(prefix + body)} }
-	if !strings.Contains(formatted, "data-mx-emoticon") || mc.Bridge == nil || mc.Bridge.DB == nil {
+	if !strings.Contains(formatted, "<img") || mc.Bridge == nil || mc.Bridge.DB == nil {
 		return text()
 	}
 	history := IsForwardedHistory(evt, c)
@@ -91,6 +91,21 @@ func (mc *MessageConverter) forwardedText(ctx context.Context, evt *event.Event,
 				}
 			}
 		}
+		if history && !emoji && imageCount < 12 && strings.HasPrefix(alt, "[图片 ") && strings.HasPrefix(src, "mxc://") && mc.Bridge.Bot != nil {
+			// Never fetch a URL supplied by arbitrary forwarded HTML.
+			if mc.Bridge.DB.KV.Get(ctx, historyImageKey(src)) == "1" {
+				b, err := mc.Bridge.Bot.DownloadMedia(ctx, id.ContentURIString(src), nil)
+				if err == nil && len(b) > 0 && len(b) <= 4<<20 && strings.HasPrefix(http.DetectContentType(b), "image/") {
+					if pending != "" {
+						parts = append(parts, onebot.NewText(pending))
+						pending = ""
+					}
+					parts = append(parts, onebot.NewImage("base64://"+base64.StdEncoding.EncodeToString(b), "image"))
+					imageCount++
+					continue
+				}
+			}
+		}
 		if face == "" {
 			pending += alt
 			continue
@@ -101,9 +116,9 @@ func (mc *MessageConverter) forwardedText(ctx context.Context, evt *event.Event,
 		}
 		// NapCat packetMsgToRaw drops face-only forward nodes. Its picture
 		// and text decoders work in both directions, including forwarded cards.
-		if history {
+		if history || face == "536" || face == "544" {
 			if imageCount < 12 {
-				if img := mc.historyFaceImage(face); img != nil {
+				if img := mc.HistoryFaceImage(face); img != nil {
 					imageCount++
 					parts = append(parts, img)
 					continue
@@ -136,12 +151,12 @@ func IsForwardedHistory(evt *event.Event, content *event.MessageEventContent) bo
 }
 
 // Only bridge-owned QQ assets may become inline card images.
-func (mc *MessageConverter) historyFaceImage(face string) *onebot.ImageSegment {
-	if _, known := qqEmoji[face]; !known {
+func (mc *MessageConverter) HistoryFaceImage(face string) *onebot.ImageSegment {
+	if face == "" || strings.Trim(face, "0123456789") != "" || len(face) > 5 {
 		return nil
 	}
 	name := "s" + face + ".png"
-	data, err := os.ReadFile(filepath.Join(mc.faces.dir, name))
+	data, err := mc.faces.read(name)
 	if err != nil || len(data) > 1024*1024 || !bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
 		return nil
 	}

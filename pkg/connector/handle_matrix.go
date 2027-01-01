@@ -24,6 +24,10 @@ func (pc *PylonClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Ma
 		return nil, fmt.Errorf("failed to convert message: %w", err)
 	}
 
+	if item, ok := selectedForward(msg, segments); ok {
+		return pc.enqueueSelection(msg, item), nil
+	}
+	pc.flushSelection(msg.Portal.PortalKey)
 	if msg.ReplyTo != nil {
 		if _, msgID, err := ids.ParseMessageID(msg.ReplyTo.ID); err != nil {
 			return nil, err

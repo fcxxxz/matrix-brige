@@ -179,7 +179,21 @@ func (c *Client) DownloadMedia(seg ISegment) (string, []byte, error) {
 // The relay owns sender attribution, echo suppression and per-user forwarding
 // preferences. It converts this marked request only after checking them.
 func (c *Client) SendMatrixHistory(peer string, group bool, parts []ISegment) (*SendMessageResponse, error) {
-	req := MatrixHistoryRequest(peer, group, parts)
+	return c.sendHistoryRequest(MatrixHistoryRequest(peer, group, parts))
+}
+
+type ForwardRow struct {
+	Name    string     `json:"name"`
+	Content []ISegment `json:"content"`
+}
+
+func (c *Client) SendSelection(peer string, group bool, prefix string, rows []ForwardRow) (*SendMessageResponse, error) {
+	req := MatrixHistoryRequest(peer, group, []ISegment{NewText(prefix + "合并转发的聊天记录\n")})
+	req.Params["pylon_selection"] = rows
+	return c.sendHistoryRequest(req)
+}
+
+func (c *Client) sendHistoryRequest(req *Request) (*SendMessageResponse, error) {
 	resp, err := c.request(req)
 	if err != nil {
 		return nil, err

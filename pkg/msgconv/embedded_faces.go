@@ -3,7 +3,7 @@ package msgconv
 import (
 	"archive/zip"
 	"bytes"
-	_ "embed"
+	"embed"
 	"errors"
 	"io/fs"
 	"os"
@@ -13,6 +13,9 @@ import (
 
 //go:embed qqfaces/faces.zip
 var faceArchive []byte
+
+//go:embed qqfaces/extra/*.png
+var extraFaces embed.FS
 
 // Only the ZIP directory is parsed up front. Individual PNGs are read on
 // first use and the resulting Matrix URI is cached by faceURL.
@@ -26,6 +29,9 @@ func (store *faceStore) read(name string) ([]byte, error) {
 		if err == nil || !errors.Is(err, fs.ErrNotExist) {
 			return data, err
 		}
+	}
+	if data, err := extraFaces.ReadFile("qqfaces/extra/" + name); err == nil {
+		return data, nil
 	}
 	assets, err := builtInFaces()
 	if err != nil {
