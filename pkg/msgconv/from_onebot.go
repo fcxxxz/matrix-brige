@@ -45,6 +45,18 @@ func (mc *MessageConverter) OnebotToMatrix(
 
 	segments := msg.Message.([]onebot.ISegment)
 	if len(segments) == 1 {
+		// NapCat returns native forwards as either expanded OneBot segments
+		// or an unexpanded QQ Ark card (notably for outbound echoes).
+		if card, ok := segments[0].(*onebot.JSONSegment); ok {
+			raw, _ := card.Data["data"].(string)
+			payload := gjson.Parse(raw)
+			if payload.Get("app").String() == "com.tencent.multimsg" {
+				rid := payload.Get("meta.detail.resid").String()
+				segments = []onebot.ISegment{&onebot.ForwardSegment{Segment: onebot.Segment{
+					Type: string(onebot.Forward), Data: map[string]any{"id": rid},
+				}}}
+			}
+		}
 		if forward, ok := segments[0].(*onebot.ForwardSegment); ok && forward != nil {
 			if history := mc.historyParts(ctx, client, forward); len(history) > 0 {
 				cm.Parts = history

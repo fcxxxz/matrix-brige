@@ -22,6 +22,7 @@ func TestBridgeForwardedHistory(t *testing.T) {
 			map[string]any{"sender": map[string]any{"nickname": "Alice"}, "content": []any{map[string]any{"type": "text", "data": map[string]any{"text": "你好 <b>群聊</b>"}}}},
 			map[string]any{"sender": map[string]any{"card": "Bob"}, "message": []any{map[string]any{"type": "image", "data": map[string]any{"url": "file:///example"}}}},
 		}}, "Alice：你好 <b>群聊</b>\nBob：[图片]"},
+		{"ark", map[string]any{"messages": []any{map[string]any{"name": "测试", "message": "卡片内容"}}}, "测试：卡片内容"},
 		{"node", map[string]any{"messages": []any{map[string]any{"type": "node", "data": map[string]any{"name": "C", "content": "一条文本"}}}}, "C：一条文本"},
 		{"bad data", map[string]any{"messages": []any{nil, "x"}}, "[Chat History]"},
 	} {
@@ -66,6 +67,9 @@ func TestBridgeForwardedHistory(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 			msg := &onebot.Message{Message: []onebot.ISegment{&onebot.ForwardSegment{Segment: onebot.Segment{Type: "forward", Data: map[string]any{"id": "fixture"}}}}}
+			if tc.name == "ark" {
+				msg.Message = []onebot.ISegment{&onebot.JSONSegment{Segment: onebot.Segment{Type: "json", Data: map[string]any{"data": `{"app":"com.tencent.multimsg","meta":{"detail":{"resid":"fixture"}}}`}}}}
+			}
 			result := NewMessageConverter(nil).OnebotToMatrix(context.Background(), client, nil, nil, msg)
 			content := result.Parts[0].Content
 			if !strings.Contains(content.Body, tc.want) || strings.Contains(content.Body, "file:///") || strings.Contains(content.FormattedBody, "<b>") || content.Mentions.Room {
